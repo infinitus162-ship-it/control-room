@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Control Room</title>
+  <meta name="description" content="A calm, clear plan for what to do next.">
+  <meta name="theme-color" content="#f4f2ed">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Control Room">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./style.css">
+  <script>
+    // Apply saved theme before first paint to avoid a flash.
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('controlroom.v1') || '{}').settings || {};
+        var t = s.theme || 'system';
+        var dark = t === 'dark' || (t === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand"><span class="brand-mark" aria-hidden="true"></span>Control Room</div>
+        <div class="topbar-actions">
+          <button class="icon-btn" id="settings-btn" data-action="settings" type="button" aria-label="Settings"></button>
+        </div>
+      </div>
+    </header>
+
+    <main id="main" aria-live="polite"></main>
+
+    <nav class="nav" id="nav" aria-label="Sections"></nav>
+
+    <div class="quickadd" id="quickadd">
+      <form autocomplete="off">
+        <input type="text" id="qa-title" placeholder="Add a task… (e.g. “Call Sam 3pm”)" aria-label="New task" enterkeyhint="done">
+        <input type="time" id="qa-time" aria-label="Time (optional)">
+        <button class="submit" id="qa-submit" type="submit" aria-label="Add task"></button>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toasts" aria-live="assertive"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
