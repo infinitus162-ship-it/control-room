@@ -43,9 +43,21 @@
 
     <div class="quickadd" id="quickadd">
       <form autocomplete="off">
-        <input type="text" id="qa-title" placeholder="Add a task… (e.g. “Call Sam 3pm”)" aria-label="New task" enterkeyhint="done">
-        <input type="time" id="qa-time" aria-label="Time (optional)">
-        <button class="submit" id="qa-submit" type="submit" aria-label="Add task"></button>
+        <div class="qa-main">
+          <input type="text" id="qa-title" placeholder="Add a task… (e.g. “Study 2pm-2:50pm”)" aria-label="New task" enterkeyhint="done">
+          <button class="submit" id="qa-submit" type="submit" aria-label="Add task"></button>
+        </div>
+        <div class="qa-times">
+          <label class="qa-time-field">
+            <span>From</span>
+            <input type="time" id="qa-time" aria-label="Start time (optional)">
+          </label>
+          <span class="qa-sep" aria-hidden="true">–</span>
+          <label class="qa-time-field">
+            <span>To</span>
+            <input type="time" id="qa-end" aria-label="End time (optional)">
+          </label>
+        </div>
       </form>
     </div>
   </div>
