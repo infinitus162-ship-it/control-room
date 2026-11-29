@@ -37,6 +37,18 @@
     const d = new Date(); const [h, m] = t.split(':').map(Number); d.setHours(h, m, 0, 0);
     return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
   }
+  function fmtTimeRange(start, end) {
+    if (!start) return '';
+    return end ? `${fmtTime(start)} – ${fmtTime(end)}` : fmtTime(start);
+  }
+  function fmtDuration(start, end) {
+    if (!start || !end) return '';
+    const diff = toMin(end) - toMin(start);
+    if (diff <= 0) return '';
+    const h = Math.floor(diff / 60), m = diff % 60;
+    if (!h) return `${m} min`;
+    return m ? `${h}h ${m}m` : `${h}h`;
+  }
   function fmtDateLong(iso) {
     return parseISO(iso).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
   }
@@ -64,17 +76,34 @@
     return new Date(ts).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   }
 
-  // "Call the dentist 3pm" / "Gym at 18:30" → { title, time }
-  function parseInlineTime(text) {
-    const re = /(?:\s+(?:at|@)\s*|\s+)(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*$/i;
-    const m = text.match(re);
-    if (!m) return { title: text.trim(), time: null };
-    let h = Number(m[1]); const min = m[2] ? Number(m[2]) : 0; const ap = m[3] ? m[3][0].toLowerCase() : null;
-    if (!ap && !m[2]) return { title: text.trim(), time: null }; // bare number like "Read chapter 3"
+  function parseTimePart(hStr, mStr, apStr, fallbackAp) {
+    let h = Number(hStr);
+    const min = mStr ? Number(mStr) : 0;
+    const ap = apStr ? apStr[0].toLowerCase() : (fallbackAp || null);
+    if (!ap && !mStr && !fallbackAp) return null;
     if (ap === 'p' && h < 12) h += 12;
     if (ap === 'a' && h === 12) h = 0;
-    if (h > 23 || min > 59) return { title: text.trim(), time: null };
-    return { title: text.slice(0, m.index).trim(), time: `${pad(h)}:${pad(min)}` };
+    if (h > 23 || min > 59) return null;
+    return `${pad(h)}:${pad(min)}`;
+  }
+
+  // "Call Sam 3pm" / "Study 2pm-2:50pm" / "Study 2-2:50pm" / "Gym 18:00 to 19:00"
+  function parseInlineTime(text) {
+    const rangeRe = /(?:\s+(?:from|at|@)\s*|\s+)(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*(?:-|–|—|to)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*$/i;
+    const rm = text.match(rangeRe);
+    if (rm && (rm[2] || rm[3] || rm[5] || rm[6])) {
+      const endAp = rm[6] ? rm[6][0].toLowerCase() : null;
+      const startAp = rm[3] ? rm[3][0].toLowerCase() : endAp;
+      const t1 = parseTimePart(rm[1], rm[2], rm[3], startAp);
+      const t2 = parseTimePart(rm[4], rm[5], rm[6], startAp);
+      if (t1 && t2) return { title: text.slice(0, rm.index).trim(), time: t1, endTime: t2 };
+    }
+    const re = /(?:\s+(?:at|@)\s*|\s+)(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)?\s*$/i;
+    const m = text.match(re);
+    if (!m) return { title: text.trim(), time: null, endTime: null };
+    const t1 = parseTimePart(m[1], m[2], m[3], null);
+    if (!t1) return { title: text.trim(), time: null, endTime: null };
+    return { title: text.slice(0, m.index).trim(), time: t1, endTime: null };
   }
 
   /* ── Icons ─────────────────────────────────────────────── */
@@ -179,7 +208,9 @@
       const t = openTimed[i];
       const start = toMin(t.time);
       const after = openTimed[i + 1];
-      const end = after ? toMin(after.time) : start + 60;
+      const end = (t.endTime && toMin(t.endTime) > start)
+        ? toMin(t.endTime)
+        : (after ? toMin(after.time) : start + 60);
       if (start <= nm && nm < end) { current = t; next = after || null; break; }
       if (start > nm) { next = t; break; }
     }
@@ -219,12 +250,15 @@
   function taskRow(t, opts) {
     opts = opts || {};
     const isToday = t.date === todayISO();
-    const late = !t.done && ((t.date < todayISO()) || (isToday && t.time && toMin(t.time) < nowMin() - 1 && !opts.isCurrent));
+    const endM = (t.time && t.endTime && toMin(t.endTime) > toMin(t.time)) ? toMin(t.endTime) : toMin(t.time);
+    const late = !t.done && ((t.date < todayISO()) || (isToday && t.time && endM < nowMin() - 1 && !opts.isCurrent));
     const cls = ['task', t.time ? 'timed' : '', t.done ? 'done' : '', late ? 'late' : '', opts.isCurrent ? 'now' : ''].filter(Boolean).join(' ');
     const meta = [];
-    if (opts.showDate) meta.push(`<span>${esc(relDay(t.date))}${t.time ? ' · ' + fmtTime(t.time) : ''}</span>`);
+    if (opts.showDate) meta.push(`<span>${esc(relDay(t.date))}${t.time ? ' · ' + fmtTimeRange(t.time, t.endTime) : ''}</span>`);
     if (opts.isCurrent) meta.push('<span class="now-tag">Now</span>');
     else if (late && !opts.showDate) meta.push('<span class="late-tag">Overdue</span>');
+    const dur = fmtDuration(t.time, t.endTime);
+    if (dur) meta.push(`<span>${esc(dur)}</span>`);
     if (t.remind != null && t.time) meta.push(`<span class="tag">${I.bell}${t.remind ? esc(t.remind + ' min') : ''}</span>`);
     if (t.categoryId) meta.push(catTag(t.categoryId));
     if (t.goalId && goalById(t.goalId)) meta.push(`<span>◆ ${esc(goalById(t.goalId).title)}</span>`);
@@ -233,7 +267,7 @@
       ? `<div class="row-actions"><button class="mini-btn" data-action="task-to-today" data-id="${t.id}">Today</button><button class="mini-btn plain" data-action="task-pick-date" data-id="${t.id}">Pick date</button></div>`
       : opts.sortable ? `<span class="grip" data-grip aria-label="Drag to reorder">${I.grip}</span>` : `<span style="width:10px"></span>`;
     return `<li class="${cls}" data-id="${t.id}" ${opts.sortable ? 'data-sortable-item' : ''}>
-      ${t.time ? `<div class="task-time">${fmtTime(t.time)}</div>` : ''}
+      ${t.time ? `<div class="task-time"><span>${fmtTime(t.time)}</span>${t.endTime ? `<span class="task-time-end">${fmtTime(t.endTime)}</span>` : ''}</div>` : ''}
       <button class="check" data-action="toggle-task" data-id="${t.id}" aria-label="${t.done ? 'Mark not done' : 'Mark done'}"><span class="check-ring">${I.check}</span></button>
       <button class="task-main" data-action="edit-task" data-id="${t.id}">
         <div class="task-title">${esc(t.title)}</div>
@@ -278,19 +312,22 @@
     if (isToday && all.length) {
       const { current, next } = focus;
       if (current) {
+        const curTime = fmtTimeRange(current.time, current.endTime);
+        const curDur = fmtDuration(current.time, current.endTime);
+        const curBits = [curTime, curDur, current.notes ? current.notes.slice(0, 80) : ''].filter(Boolean);
         html += `<section class="focus" aria-label="Now">
           <div>
             <div class="focus-label">${current.time && toMin(current.time) <= nowMin() ? 'Now' : 'Next up'}</div>
             <div class="focus-title">${esc(current.title)}</div>
-            ${current.time ? `<div class="focus-sub">${fmtTime(current.time)}${current.notes ? ' · ' + esc(current.notes.slice(0, 80)) : ''}</div>` : (current.notes ? `<div class="focus-sub">${esc(current.notes.slice(0, 80))}</div>` : '')}
+            ${curBits.length ? `<div class="focus-sub">${esc(curBits.join(' · '))}</div>` : ''}
           </div>
           <button class="focus-check" data-action="toggle-task" data-id="${current.id}" aria-label="Mark done">${I.check}</button>
-          ${next ? `<div class="focus-next">Then: ${esc(next.title)}${next.time ? ' · ' + fmtTime(next.time) : ''}</div>` : ''}
+          ${next ? `<div class="focus-next">Then: ${esc(next.title)}${next.time ? ' · ' + esc(fmtTimeRange(next.time, next.endTime)) : ''}</div>` : ''}
         </section>`;
       } else if (done === all.length) {
         html += `<section class="focus quiet"><div><div class="focus-label">Complete</div><div class="focus-title">Everything on today's plan is done.</div><div class="focus-sub">Rest, or look at what's coming up.</div></div></section>`;
       } else if (next) {
-        html += `<section class="focus quiet"><div><div class="focus-label">Next up</div><div class="focus-title">${esc(next.title)}</div><div class="focus-sub">${fmtTime(next.time)} · ${esc(relTime(next.time))}</div></div><button class="focus-check" data-action="toggle-task" data-id="${next.id}" aria-label="Mark done">${I.check}</button></section>`;
+        html += `<section class="focus quiet"><div><div class="focus-label">Next up</div><div class="focus-title">${esc(next.title)}</div><div class="focus-sub">${esc(fmtTimeRange(next.time, next.endTime))} · ${esc(relTime(next.time))}</div></div><button class="focus-check" data-action="toggle-task" data-id="${next.id}" aria-label="Mark done">${I.check}</button></section>`;
       }
     }
 
@@ -389,11 +426,12 @@
     </li>`;
   }
   function futureTaskRow(t) {
+    const dur = fmtDuration(t.time, t.endTime);
     return `<li class="row with-time ${t.done ? 'past' : ''}">
-      <div class="row-time">${t.time ? fmtTime(t.time) : '—'}</div>
+      <div class="row-time">${t.time ? `<span>${fmtTime(t.time)}</span>${t.endTime ? `<span class="row-time-end">${fmtTime(t.endTime)}</span>` : ''}` : '—'}</div>
       <button class="row-main" data-action="edit-task" data-id="${t.id}">
         <div class="row-title" ${t.done ? 'style="text-decoration:line-through"' : ''}>${esc(t.title)}</div>
-        <div class="row-meta"><span class="type-tag">Task</span>${t.remind != null && t.time ? `<span class="tag">${I.bell}</span>` : ''}${catTag(t.categoryId)}</div>
+        <div class="row-meta"><span class="type-tag">Task</span>${dur ? `<span>${esc(dur)}</span>` : ''}${t.remind != null && t.time ? `<span class="tag">${I.bell}</span>` : ''}${catTag(t.categoryId)}</div>
       </button>
       <button class="icon-btn" data-action="task-menu" data-id="${t.id}" aria-label="More">${I.more}</button>
     </li>`;
@@ -599,12 +637,13 @@
   /* ── Task editor ───────────────────────────────────────── */
   function openTaskEditor(task, preset) {
     const isNew = !task;
-    const t = task || Object.assign({ id: uid(), title: '', date: ui.view === 'today' ? ui.day : todayISO(), time: null, done: false, remind: null, categoryId: null, notes: '' }, preset || {});
+    const t = task || Object.assign({ id: uid(), title: '', date: ui.view === 'today' ? ui.day : todayISO(), time: null, endTime: null, done: false, remind: null, categoryId: null, notes: '' }, preset || {});
     const body = `
       <div class="field"><input class="title-input" type="text" name="title" value="${esc(t.title)}" placeholder="What needs to be done?" autocomplete="off" required></div>
+      <div class="field"><label>Day</label><input type="date" name="date" value="${t.date}" required></div>
       <div class="field-row">
-        <div class="field"><label>Day</label><input type="date" name="date" value="${t.date}" required></div>
-        <div class="field"><label>Time <span style="font-weight:400">(optional)</span></label><input type="time" name="time" value="${t.time || ''}"></div>
+        <div class="field"><label>Start time <span style="font-weight:400">(optional)</span></label><input type="time" name="time" value="${t.time || ''}"></div>
+        <div class="field"><label>End time <span style="font-weight:400">(optional)</span></label><input type="time" name="endTime" value="${t.endTime || ''}"></div>
       </div>
       <div class="sheet-secondary">
         <button type="button" class="btn small" data-sheet-action="set-today">Today</button>
@@ -628,8 +667,14 @@
         if (!title) { form.elements.title.focus(); return; }
         const date = form.elements.date.value || todayISO();
         const time = form.elements.time.value || null;
+        const endTime = form.elements.endTime.value || null;
+        if (endTime && !time) {
+          toast('Add a start time to set an end time.');
+          form.elements.time.focus();
+          return;
+        }
         const dateChanged = date !== t.date;
-        Object.assign(t, { title, date, time, remind: readRemind(form), categoryId: form.elements.categoryId.value || null, notes: form.elements.notes.value.trim() });
+        Object.assign(t, { title, date, time, endTime, remind: readRemind(form), categoryId: form.elements.categoryId.value || null, notes: form.elements.notes.value.trim() });
         if (isNew) { t.order = nextOrder(date); t.createdAt = Date.now(); state.tasks.push(t); }
         else if (dateChanged) { t.order = nextOrder(date); delete t.fired; }
         closeSheet(); commit();
@@ -639,7 +684,7 @@
         if (action === 'set-today') form.elements.date.value = todayISO();
         if (action === 'set-tomorrow') form.elements.date.value = addDays(todayISO(), 1);
         if (action === 'set-nextweek') form.elements.date.value = addDays(todayISO(), 7);
-        if (action === 'clear-time') form.elements.time.value = '';
+        if (action === 'clear-time') { form.elements.time.value = ''; form.elements.endTime.value = ''; }
         if (action === 'toggle-done') { toggleTask(t.id); closeSheet(); }
         if (action === 'delete') { deleteTask(t.id); closeSheet(); }
       },
@@ -711,7 +756,7 @@
       onAction(action) {
         if (action === 'delete') { deleteEvent(e.id); closeSheet(); }
         if (action === 'to-task') {
-          state.tasks.push({ id: uid(), title: e.title, date: e.date, time: e.time, remind: e.remind, categoryId: e.categoryId, notes: e.notes, done: false, order: nextOrder(e.date), createdAt: Date.now() });
+          state.tasks.push({ id: uid(), title: e.title, date: e.date, time: e.time, endTime: null, remind: e.remind, categoryId: e.categoryId, notes: e.notes, done: false, order: nextOrder(e.date), createdAt: Date.now() });
           state.events = state.events.filter((x) => x.id !== e.id);
           closeSheet(); commit(); toast(`Now a task for ${relDay(e.date)}.`);
         }
@@ -778,7 +823,7 @@
   }
   function planStep(goal, step, date) {
     date = date || todayISO();
-    state.tasks.push({ id: uid(), title: step.text, date, time: null, remind: null, categoryId: goal.categoryId || null, notes: '', done: false, order: nextOrder(date), goalId: goal.id, stepId: step.id, createdAt: Date.now() });
+    state.tasks.push({ id: uid(), title: step.text, date, time: null, endTime: null, remind: null, categoryId: goal.categoryId || null, notes: '', done: false, order: nextOrder(date), goalId: goal.id, stepId: step.id, createdAt: Date.now() });
     commit();
     toast(`Added to ${relDay(date)}’s plan.`, { label: 'View', fn: () => { ui.view = 'today'; ui.day = date; render(); } });
   }
@@ -1133,13 +1178,22 @@
   /* ── Quick add (today) ─────────────────────────────────── */
   $('#quickadd form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const input = $('#qa-title'); const timeInput = $('#qa-time');
+    const input = $('#qa-title'); const timeInput = $('#qa-time'); const endInput = $('#qa-end');
     let title = input.value.trim(); if (!title) return;
     let time = timeInput.value || null;
-    if (!time) { const p = parseInlineTime(title); if (p.time) { title = p.title || title; time = p.time; } }
+    let endTime = endInput.value || null;
+    if (!time && endTime) {
+      toast('Add a start time to set an end time.');
+      timeInput.focus();
+      return;
+    }
+    if (!time) {
+      const p = parseInlineTime(title);
+      if (p.time) { title = p.title || title; time = p.time; endTime = p.endTime || null; }
+    }
     const date = ui.day;
-    state.tasks.push({ id: uid(), title, date, time, remind: time ? 0 : null, categoryId: null, notes: '', done: false, order: nextOrder(date), createdAt: Date.now() });
-    input.value = ''; timeInput.value = '';
+    state.tasks.push({ id: uid(), title, date, time, endTime, remind: time ? 0 : null, categoryId: null, notes: '', done: false, order: nextOrder(date), createdAt: Date.now() });
+    input.value = ''; timeInput.value = ''; endInput.value = '';
     commit();
     input.focus();
   });
